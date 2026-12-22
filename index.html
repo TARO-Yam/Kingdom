@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>グリッドキングダム</title>
+<meta name="claude:search" content="マス目の盤面でレッド同盟軍とブルー王国軍が交互に動くターン制戦術ゲーム。剣・弓・竜・魔・獣・槍が相性で戦うファンタジー風。ユニットを生産し、街や門を占領して資金を増やし、敵の城の占領か敵全滅を目指す。CPU対戦と2人対戦に対応。地形で防御が変わるウォーシミュレーション風。">
+<style>
+:root{--bg:#eceae4;--fg:#202326;--pn:#fff;--bd:#c4c0b4;--ac:#2f6fd0}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1b1e22;--fg:#e8eaed;--pn:#2a2e34;--bd:#475059;--ac:#6aa0f0}}
+:root[data-theme="dark"]{--bg:#1b1e22;--fg:#e8eaed;--pn:#2a2e34;--bd:#475059;--ac:#6aa0f0}
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;padding:8px;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;display:flex;flex-direction:column;align-items:center;gap:8px}
+canvas{max-width:100%;border:1px solid var(--bd);touch-action:manipulation}
+.row{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+button,select{font:inherit;padding:8px 12px;border:1px solid var(--bd);border-radius:6px;background:var(--pn);color:var(--fg)}
+button.p{background:var(--ac);border-color:var(--ac);color:#fff}
+#st{font-weight:700;font-size:16px}
+#st.win{color:#fff;font-size:24px;padding:6px 20px;border-radius:8px}
+#wc{font-size:13px;background:var(--pn);border:1px solid var(--bd);border-radius:6px;padding:4px 10px;text-align:center}
+#in{min-height:1.5em}
+#fl{max-width:520px;margin:0;font-size:13px;border-left:3px solid var(--ac);padding-left:8px}
+#hp{font-size:13px;max-width:520px;width:100%}
+#hp h3{font-size:14px;margin:12px 0 4px;border-bottom:1px solid var(--bd)}
+#hp p,#ut p{margin:4px 0}
+#hp ul,#hp ol,#ut ul{margin:4px 0;padding-left:20px}
+#ut h4{font-size:13px;margin:12px 0 4px}
+#ut{max-width:520px;width:100%;font-size:12px}
+#ut summary{cursor:pointer;font-weight:700;padding:4px 0}
+#ut table{border-collapse:collapse;margin:6px 0;white-space:nowrap}
+#ut th,#ut td{border:1px solid var(--bd);padding:3px 6px;text-align:center}
+#ut th{background:var(--pn)}
+</style></head><body>
+<div class="row"><select id="mp"></select><select id="md"><option value="1">対CPU（自分はレッド同盟軍）</option><option value="0">2人対戦</option></select><select id="lv"><option value="1">CPU：弱い</option><option value="2" selected>CPU：普通</option><option value="3">CPU：強い</option><option value="4">CPU：激強</option></select><button id="go">新規開始</button></div>
+<div id="st"></div><div id="wc">🏆 勝利条件：剣で敵の城を占領する ／ 敵ユニットを全滅させる</div><canvas id="cv"></canvas><div id="in"></div><div id="bt" class="row"></div><p id="fl"></p>
+<details id="ut"><summary>ユニット性能</summary><div id="utb" style="overflow-x:auto"></div></details>
+<div id="hp">
+<h3>勝利条件</h3>
+<p>次のどちらかを満たすと勝ちです。</p>
+<ul><li>剣で敵の城を占領する</li><li>敵ユニットを全滅させる（反撃で倒した場合も含みます）</li></ul>
+<h3>ターンの進め方</h3>
+<ol><li>ターン開始時に、持っている街・門・城1つにつき資金1000が入ります。その上にいる自軍ユニットはHPが2回復します。</li>
+<li>自軍の門の空きマスをタップすると、ユニットを生産できます。</li>
+<li>自軍ユニットをタップし、移動先（その場も可）をタップします。</li>
+<li>「攻撃」「占領」「待機」から行動を選びます。「取消」で移動前に戻せます。</li>
+<li>行動を終えたら「ターン終了」を押します。</li></ol>
+<h3>その他</h3>
+<ul><li>最初の資金は5000です。先攻（レッド同盟軍）の初日の生産は1体までです。</li>
+<li>占領できるのは剣だけです。占領値20を剣のHP分ずつ減らし、0になると占領できます（HP10なら2回）。途中で移動すると最初からになります。</li>
+<li>灰色の門は中立です。占領すると、そこでも生産できます。</li>
+<li>ユニットの相性や地形の効果は「ユニット性能」を開いて確認できます。</li></ul>
+</div>
+<script>
+const TM=['','レッド同盟軍','ブルー王国軍'],$=i=>document.getElementById(i),IX='SBDMFP',OC=['#999','#d94a4a','#3a6fd8'];
+const U={S:{n:'剣',l:'剣',c:1000,m:3,k:'F',mf:1,r:[1,1],d:[50,90,15,100,45,40]},
+B:{n:'弓',l:'弓',c:1500,m:3,k:'F',mf:1,r:[2,3],d:[35,50,100,40,45,95]},
+D:{n:'竜',l:'竜',c:2000,m:6,k:'A',mf:1,r:[1,1],d:[95,55,50,70,95,30]},
+M:{n:'魔',l:'魔',c:2000,m:3,k:'F',mf:0,r:[2,5],fr:1.5,d:[60,150,90,135,90,98]},
+F:{n:'獣',l:'獣',c:1500,m:6,k:'F',mf:1,r:[1,1],d:[80,90,10,60,50,45]},
+P:{n:'槍',l:'槍',c:1500,m:4,k:'F',mf:1,r:[2,2],d:[90,45,100,60,70,50]}};
+const CT={F:{'.':1,r:1,f:1,m:2},T:{'.':1,r:1,f:2},W:{'.':2,r:1,f:3}};
+const TN={'.':'平地',r:'道',f:'森',m:'山',w:'海',c:'街',p:'門',h:'城'},ST={'.':0,r:0,f:2,m:4,w:0,c:3,p:3,h:4};
+const SW={h:'H',H:'h',p:'q',q:'p',a:'b',b:'a'};
+const MAPS=[{n:'草原の遭遇戦',t:'王国歴195年、暴虐を極めるブルー王国に反旗を翻したレッド同盟軍は、ヒローイ平原でついに王国軍本隊と激突した。',r:['hp..f.mm..','ar.f..m..c','prrr.c.ww.','..f.rrr.w.','mm.c.f.rrr']},
+{n:'渓谷の攻防',t:'王国軍は同盟の本拠地がクーライ渓谷にあることを発見、主力軍をもって奇襲を行った。',r:['hpa..f..mm','r.rrr.f..m','pcr..wmc..','..rr.ww.f.','f.c.rr.wmm']},
+{n:'竜の背骨',t:'劣勢に追い込まれた同盟軍は、竜の背骨と呼ばれる難所を抜け、王国軍の本陣に急襲する作戦にでた。',r:['hpa..ff...','p.rrr.f..c','a.r.f..mm.','rrr.cf.r..','mmrmmmmrmm']},
+{n:'水の都',t:'王国軍の主力を撃退した同盟軍は、ついに王国の首都である水の都チベタイに向かって進軍を開始した。',r:['hpa...ww..','p.rr...w.c','a.r.ff....','rrr..ww.f.','wrwwrrwwrw']},
+{n:'召喚門の決戦',t:'王城が陥落した王国軍は、軍事力の源である召喚門を奪取し、最後の反撃に出る。平和のために王国軍の抵抗を叩け。',r:['hpa..f..m.','p.rr..c..f','a.r.fr.f..','..rrrr.c.m','f.c.nrf..m']}];
+let S,tm;
+const tk=c=>'cph'.includes(c)?'.':c;
+const at=(x,y)=>S.u.find(u=>u.x==x&&u.y==y);
+const dist=(a,x,y)=>Math.abs(a.x-x)+Math.abs(a.y-y);
+function cost(u,x,y){const k=U[u.t].k;if(k=='A')return 1;const c=tk(S.g[y][x]);return c=='w'?99:(CT[k][c]||99)}
+function reach(u){const W=S.W,occ=new Map(S.u.map(e=>[e.y*W+e.x,e])),d={},q=[[u.x,u.y]],m=U[u.t].m;d[u.x+','+u.y]=0;
+for(let i=0;i<q.length;i++){const[x,y]=q[i],b=d[x+','+y];for(const[nx,ny]of[[x+1,y],[x-1,y],[x,y+1],[x,y-1]]){if(nx<0||ny<0||nx>=W||ny>=S.H)continue;
+const e=occ.get(ny*W+nx);if(e&&e.o!=u.o)continue;const c=b+cost(u,nx,ny),k=nx+','+ny;if(c<=m&&(d[k]===undefined||c<d[k])){d[k]=c;q.push([nx,ny])}}}
+for(const e of S.u)if(e!==u)delete d[e.x+','+e.y];return d}
+function dmg(a,d){const B=U[a.t].d[IX.indexOf(d.t)],s=U[d.t].k=='A'?0:ST[S.g[d.y][d.x]];return Math.round(B/10*a.hp/10*(1-s*d.hp/100)*(U[d.t].fr||1))}
+function tgts(u,x,y){const D=U[u.t];return S.u.filter(e=>{const n=Math.abs(e.x-x)+Math.abs(e.y-y);return e.o!=u.o&&n>=D.r[0]&&n<=D.r[1]&&D.d[IX.indexOf(e.t)]>0})}
+function atk(a,d){d.hp-=dmg(a,d);if(d.hp<=0)S.u=S.u.filter(e=>e!==d);
+else if(U[a.t].r[1]==1&&U[d.t].r[1]==1){a.hp-=dmg(d,a);if(a.hp<=0)S.u=S.u.filter(e=>e!==a)}}
+function wipe(me){const has=o=>S.u.some(e=>e.o==o);if(!has(3-me))S.over=me;else if(!has(me))S.over=3-me;return S.over}
+const canCap=u=>u.t=='S'&&'cph'.includes(S.g[u.y][u.x])&&S.o[u.y][u.x]!=u.o;
+function cap(u){u.cp=(u.cp||20)-u.hp;if(u.cp<=0){u.cp=0;S.o[u.y][u.x]=u.o;if(S.g[u.y][u.x]=='h')S.over=u.o}}
+function load(){clearTimeout(tm);const M=MAPS[+$('mp').value],h=M.r;$('fl').textContent=M.t;const rw=[...h];
+for(let j=4;j>=0;j--)rw.push([...h[j]].reverse().map(c=>SW[c]||c).join(''));
+S={W:10,H:10,g:[],o:[],u:[],f:[0,5000,5000],tn:1,day:1,mode:'',sel:null,mv:{},tg:[],cpu:+$('md').value,lv:+$('lv').value,nb:0,inf:''};
+const P={h:['h',1],H:['h',2],p:['p',1],q:['p',2],a:['c',1],b:['c',2],c:['c',0],n:['p',0]};
+for(const s of rw){const g=[],o=[];for(const ch of s){const q=P[ch]||[ch,0];g.push(q[0]);o.push(q[1])}S.g.push(g);S.o.push(o)}
+begin();ui();draw()}
+function begin(){let n=0;for(let y=0;y<S.H;y++)for(let x=0;x<S.W;x++){if(S.o[y][x]==S.tn)n++;
+const u=at(x,y);if(u&&u.o==S.tn&&S.o[y][x]==S.tn)u.hp=Math.min(10,u.hp+2)}
+S.f[S.tn]+=n*1000;S.u.forEach(u=>{if(u.o==S.tn)u.done=false});
+if(S.cpu&&S.tn==2)tm=setTimeout(cpuT,60)}
+function endTurn(){S.tn=3-S.tn;if(S.tn==1)S.day++;clr();begin();ui();draw()}
+function clr(){S.inf='';S.sel=null;S.mode='';S.mv={};S.tg=[]}
+function fin(){if(S.sel)S.sel.done=true;clr()}
+function aiT(P,L){const R=Math.random,Q=3-P,cn={S:'D',B:'S',D:'B',M:'S',F:'D',P:'B'},ks=Object.keys(U),my=()=>S.u.filter(e=>e.o==P),enU=()=>S.u.filter(e=>e.o==Q);
+const ev=(u,e,uu)=>{const dd=Math.min(e.hp,dmg(u,e));let v=dd*U[e.t].c/1000;
+if(dd>=e.hp)v+=U[e.t].c/1000*3;else if(U[u.t].r[1]==1&&U[e.t].r[1]==1)v-=Math.min(u.hp,dmg({t:e.t,hp:e.hp-dd,x:e.x,y:e.y},uu))*U[u.t].c/1000*.9;
+if(e.t=='S'){v+=2;if('cph'.includes(S.g[e.y][e.x])&&S.o[e.y][e.x]==P)v+=4}return v};
+const thr=(u,x,y,en)=>{const uu={...u,x,y};let t=0;for(const e of en){const n=Math.abs(e.x-x)+Math.abs(e.y-y),D=U[e.t];
+if(n<=(D.mf?D.m+D.r[1]:D.r[1])&&(D.mf||n>=D.r[0])&&D.d[IX.indexOf(u.t)]>0)t+=Math.min(u.hp,dmg(e,uu))*U[u.t].c/1000}return t*.3};
+for(let y=0;y<S.H;y++)for(let x=0;x<S.W;x++)if(S.g[y][x]=='p'&&S.o[y][x]==P&&!at(x,y)){
+if(P==1&&S.day==1&&S.nb>=1)continue;
+const en=enU(),ec={};ks.forEach(k=>ec[k]=0);en.forEach(e=>ec[e.t]++);
+const nI=my().filter(e=>e.t=='S').length;let t=null;
+if(L>=3){const wS=Math.min(4,1+Math.ceil(S.day/3)),tot=en.length||1;
+if(nI<2||(nI<wS&&R()<.5))t='S';
+else{let bs=-1e9;ks.forEach(k=>{if(U[k].c>S.f[P])return;let s=0;ks.forEach(j=>{s+=ec[j]*(U[k].d[IX.indexOf(j)]-U[j].d[IX.indexOf(k)])/100});s=s/tot-.12*U[k].c/1000+R()*(L==4?.15:.3);if(s>bs){bs=s;t=k}})}
+if(!t&&U.S.c<=S.f[P])t='S'}
+else{const mx=[...ks].sort((a,b)=>ec[b]-ec[a])[0],c=cn[mx],pool=nI<2?['S']:L==1?ks:[c,c,...ks];
+t=pool[R()*pool.length|0];if(U[t].c>S.f[P])t=U.S.c<=S.f[P]?'S':null}
+if(t&&U[t].c<=S.f[P]){S.f[P]-=U[t].c;S.nb++;S.u.push({t,o:P,x,y,hp:10,done:false})}}
+const od=my();if(L==4)od.sort((a,b)=>'MBPDFS'.indexOf(a.t)-'MBPDFS'.indexOf(b.t));
+for(const u of od){if(!S.u.includes(u))continue;if(L==1&&R()<.25){u.done=true;continue}
+const en=enU();let gl=null,bd=99;
+if(u.t=='S'){for(let y=0;y<S.H;y++)for(let x=0;x<S.W;x++)if('cph'.includes(S.g[y][x])&&S.o[y][x]!=P){const n=dist(u,x,y)-(L==4?(S.g[y][x]=='h'?2:S.g[y][x]=='p'?1:0):0);if(n<bd){bd=n;gl=[x,y]}}}
+else en.forEach(e=>{const n=dist(u,e.x,e.y)-(L==4&&e.t=='S'?2:0);if(n<bd){bd=n;gl=[e.x,e.y]}});
+if(!gl)gl=[0,0];
+const Rc=reach(u),nz=[14,1,.3,.15][L-1],aw=[1,2,2.5,2.2][L-1];let best=-1e9,bk=null;
+for(const k in Rc){const[x,y]=k.split(',').map(Number),mv=x!=u.x||y!=u.y,ts=(mv&&!U[u.t].mf)?[]:tgts(u,x,y);let s=R()*nz;const uu={...u,x,y};
+if(L==4){if(ts.length)s+=Math.max(...ts.map(e=>ev(u,e,uu)))*aw;else s-=(Math.abs(gl[0]-x)+Math.abs(gl[1]-y))*2.5;
+s-=thr(u,x,y,en)*(u.hp<=4?1.6:1);if(U[u.t].k!='A')s+=ST[S.g[y][x]]*.6;if(u.hp<=5&&S.o[y][x]==P&&'cph'.includes(S.g[y][x]))s+=4}
+else{if(ts.length)s+=Math.max(...ts.map(e=>dmg(u,e)*U[e.t].c/1000))*aw+(L>1?ST[S.g[y][x]]:0);else s-=Math.abs(gl[0]-x)+Math.abs(gl[1]-y);
+if(L==3)s-=en.filter(e=>dist(e,x,y)<=U[e.t].m+U[e.t].r[1]).reduce((a,e)=>a+U[e.t].d[IX.indexOf(u.t)],0)/100*U[u.t].c/1000*2}
+if(u.t=='S'&&'cph'.includes(S.g[y][x])&&S.o[y][x]!=P)s+=15;
+if(s>best){best=s;bk=[x,y]}}
+const mvd=bk[0]!=u.x||bk[1]!=u.y;if(mvd)u.cp=0;u.x=bk[0];u.y=bk[1];
+let ts=(mvd&&!U[u.t].mf)?[]:tgts(u,u.x,u.y);
+if(L==4){ts=ts.filter(e=>ev(u,e,u)>=0);ts.sort((a,b)=>ev(u,b,u)-ev(u,a,u))}else ts.sort((a,b)=>dmg(u,b)*U[b.t].c-dmg(u,a)*U[a.t].c);
+if(L>1&&canCap(u)){cap(u);if(S.over)break}
+else if(ts.length){const d=ts[0];atk(u,d);if(wipe(P))break}
+else if(canCap(u)){cap(u);if(S.over)break}
+u.done=true}}
+function cpuT(){try{aiT(2,S.lv)}catch(e){console.error(e)}if(S.over){ui();draw();return}endTurn()}
+function ui(){const B=$('bt');B.innerHTML='';
+const b=(t,f,p)=>{const e=document.createElement('button');e.textContent=t;e.onclick=()=>{f();ui();draw()};if(p)e.className='p';B.append(e)};
+if(S.over){b('もう一度遊ぶ',load,1);return}if(S.cpu&&S.tn==2)return;const u=S.sel;
+if(S.mode=='act'){if(tgts(u,u.x,u.y).length&&!(!U[u.t].mf&&S.mvd))b('攻撃',()=>{S.tg=tgts(u,u.x,u.y);S.mode='atk'},1);
+if(canCap(u))b('占領',()=>{cap(u);fin()},1);b('待機',fin);b('取消',()=>{u.x=S.from[0];u.y=S.from[1];u.cp=S.fcp;clr()})}
+else if(S.mode=='atk')b('戻る',()=>{S.mode='act';S.tg=[]});
+else if(S.mode=='sel')b('取消',clr);
+else if(S.mode=='build'){const lim=S.day==1&&S.tn==1&&S.nb>=1;if(lim)S.inf='先攻の初日は生産1体までです';else for(const t in U)if(U[t].c<=S.f[S.tn])b(U[t].n+' '+U[t].c,()=>{S.f[S.tn]-=U[t].c;S.nb++;S.u.push({t,o:S.tn,x:S.bx[0],y:S.bx[1],hp:10,done:false});S.mode=''});b('閉じる',()=>{S.mode='';S.inf=''})}
+else b('ターン終了',endTurn,1)}
+function draw(){const c=$('cv'),t=Math.floor(Math.min(innerWidth-16,520)/S.W);c.width=t*S.W;c.height=t*S.H;
+const x=c.getContext('2d');x.textAlign='center';x.textBaseline='middle';
+const TC={'.':'#a9c97d',r:'#d9cb9f',f:'#5c9a5c',m:'#9a8b78',w:'#5aa0d8'};
+for(let j=0;j<S.H;j++)for(let i=0;i<S.W;i++){const g=S.g[j][i],px=i*t,py=j*t;
+x.fillStyle=TC[g]||TC['.'];x.fillRect(px,py,t,t);x.strokeStyle='rgba(0,0,0,.12)';x.strokeRect(px,py,t,t);x.font=(t*.4)+'px sans-serif';
+if('cph'.includes(g)){x.fillStyle=OC[S.o[j][i]];x.fillRect(px+t*.15,py+t*.15,t*.7,t*.7);x.fillStyle='#fff';x.fillText({c:'街',p:'門',h:'城'}[g],px+t/2,py+t/2)}
+else if(g=='f'||g=='m'){x.fillStyle='rgba(0,0,0,.35)';x.fillText(g=='f'?'♣':'▲',px+t/2,py+t/2)}
+if(S.mv[i+','+j]!==undefined){x.fillStyle='rgba(255,255,255,.45)';x.fillRect(px,py,t,t)}}
+if(S.mode=='act'&&S.sel){const u=S.sel,D=U[u.t];if(D.mf||!S.mvd){for(let j=0;j<S.H;j++)for(let i=0;i<S.W;i++){const n=Math.abs(i-u.x)+Math.abs(j-u.y);if(n>=D.r[0]&&n<=D.r[1]){x.fillStyle='rgba(255,140,0,.35)';x.fillRect(i*t,j*t,t,t);x.strokeStyle='#e07000';x.lineWidth=2;x.strokeRect(i*t+1,j*t+1,t-2,t-2)}}
+tgts(u,u.x,u.y).forEach(e=>{x.fillStyle='rgba(255,40,40,.55)';x.fillRect(e.x*t,e.y*t,t,t)})}}
+S.tg.forEach(e=>{x.fillStyle='rgba(255,40,40,.5)';x.fillRect(e.x*t,e.y*t,t,t)});
+S.u.forEach(u=>{const px=u.x*t+t/2,py=u.y*t+t/2;x.globalAlpha=u.done?.5:1;x.fillStyle=OC[u.o];x.beginPath();x.arc(px,py,t*.36,0,7);x.fill();
+x.lineWidth=u===S.sel?3:1;x.strokeStyle=u===S.sel?'#ffd400':'#fff';x.stroke();x.globalAlpha=1;
+x.fillStyle='#fff';x.font='bold '+(t*.42)+'px sans-serif';x.fillText(U[u.t].l,px,py);
+if(u.hp<10){x.fillStyle='#000';x.font='bold '+(t*.28)+'px sans-serif';x.fillText(u.hp,px+t*.3,py+t*.3)}});
+if(S.over){x.fillStyle='rgba(0,0,0,.6)';x.fillRect(0,c.height*.3,c.width,c.height*.4);x.fillStyle=OC[S.over];x.fillRect(0,c.height*.3,c.width,6);x.fillRect(0,c.height*.7-6,c.width,6);x.fillStyle='#fff';x.textAlign='center';x.textBaseline='middle';x.font='bold '+(t*.8)+'px sans-serif';x.fillText(TM[S.over]+'の勝利！',c.width/2,c.height*.46);x.font=(t*.45)+'px sans-serif';x.fillText(S.u.some(e=>e.o==3-S.over)?'敵の城を占領した':'敵を全滅させた',c.width/2,c.height*.58)}
+$('st').textContent=S.over?TM[S.over]+'の勝利！':S.day+'日目 '+TM[S.tn]+'　資金 '+S.f[S.tn];
+$('in').textContent=S.inf;$('st').className=S.over?'win':'';$('st').style.background=S.over?OC[S.over]:''}
+$('cv').onclick=e=>{if(S.over||(S.cpu&&S.tn==2))return;const r=$('cv').getBoundingClientRect(),t=r.width/S.W,
+x=Math.floor((e.clientX-r.left)/t),y=Math.floor((e.clientY-r.top)/t);if(x<0||y<0||x>=S.W||y>=S.H)return;
+const u=at(x,y),g=S.g[y][x];S.inf=TN[g]+'（防御'+ST[g]+'）'+(u?'　'+TM[u.o]+' '+U[u.t].n+' HP'+u.hp+' 移動'+U[u.t].m+' 射程'+(U[u.t].r[0]==U[u.t].r[1]?U[u.t].r[0]:U[u.t].r.join('〜')):'');
+const pick=v=>{S.sel=v;S.mv=reach(v);S.mode='sel';S.from=[v.x,v.y]};
+if(S.mode=='atk'){const d=S.tg.find(v=>v.x==x&&v.y==y);
+if(d){atk(S.sel,d);wipe(S.tn);fin()}else{S.mode='act';S.tg=[]}}
+else if(S.mode=='sel'){if(S.mv[x+','+y]!==undefined){const s=S.sel;S.mvd=x!=s.x||y!=s.y;S.fcp=s.cp;if(S.mvd)s.cp=0;s.x=x;s.y=y;S.mv={};S.mode='act'}
+else if(u&&u.o==S.tn&&!u.done&&u!==S.sel)pick(u);else clr()}
+else if(S.mode=='act'){}
+else if(u&&u.o==S.tn&&!u.done)pick(u);
+else if(!u&&g=='p'&&S.o[y][x]==S.tn){S.mode='build';S.bx=[x,y]}
+ui();draw()};
+(()=>{const KN={F:'歩行',W:'装輪',T:'装軌',A:'空中'},ks=Object.keys(U);
+let h='<table><tr><th>ユニット</th><th>価格</th><th>移動</th><th>射程</th><th>移動型</th><th>対象</th><th>移動後攻撃</th><th>被ダメ</th></tr>';
+ks.forEach(k=>{const u=U[k],g=u.d.some((v,i)=>v>0&&U[IX[i]].k!='A'),a=u.d.some((v,i)=>v>0&&U[IX[i]].k=='A');
+h+='<tr><td>'+u.n+'</td><td>'+u.c+'</td><td>'+u.m+'</td><td>'+(u.r[0]==u.r[1]?u.r[0]:u.r[0]+'〜'+u.r[1])+'</td><td>'+KN[u.k]+'</td><td>'+(g&&a?'地上・空':g?'地上':'空')+'</td><td>'+(u.mf?'可':'不可')+'</td><td>×'+(u.fr||1)+'</td></tr>'});
+h+='</table><div>与ダメージ率（％、HP10時。縦＝攻撃側、横＝防御側）</div><table><tr><th></th>'+ks.map(k=>'<th>'+U[k].l+'</th>').join('')+'</tr>';
+ks.forEach(k=>{h+='<tr><th>'+U[k].n+'</th>'+U[k].d.map(v=>'<td>'+(v||'－')+'</td>').join('')+'</tr>'});
+h+='</table>';
+h+='<h4>相性</h4><p>三すくみ：剣は弓に、弓は竜に、竜は剣に強い。</p><table><tr><th>ユニット</th><th>得意な相手</th><th>苦手な相手</th></tr>'
++[['剣','弓・魔','竜・獣・槍'],['弓','竜・槍','剣・魔・獣'],['竜','剣・獣','弓・魔・槍'],['魔','弓・魔','剣'],['獣','剣・弓','竜'],['槍','剣・竜','弓']].map(r=>'<tr><th>'+r[0]+'</th><td>'+r[1]+'</td><td>'+r[2]+'</td></tr>').join('')+'</table>';
+h+='<h4>攻撃と反撃</h4><ul><li>移動後は、橙色のマスが攻撃範囲、赤いマスが攻撃できる敵です。</li><li>反撃は、射程1のユニット（剣・竜・獣）同士で起こります。</li><li>槍は2マス先だけを攻撃でき、隣の敵は攻撃できません。</li><li>魔は射程2〜5で攻撃力が高い反面、移動後は攻撃できず、受けるダメージが1.5倍です。</li></ul>';
+h+='<h4>地形の防御</h4><p>森2、山4、街・門3、城4。数値が大きいほど受けるダメージが減ります。竜には効果がありません。森と山は移動もしにくくなります（竜を除く）。</p>';
+$('utb').innerHTML=h})();
+MAPS.forEach((m,i)=>{const o=document.createElement('option');o.value=i;o.textContent=m.n;$('mp').append(o)});
+$('go').onclick=load;window.onresize=()=>S&&draw();load();
+</script></body></html>
