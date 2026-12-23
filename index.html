@@ -2,7 +2,7 @@
 <html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>グリッドキングダム</title>
-<meta name="claude:search" content="グリッドキングダムは、レッド同盟軍とブルー帝国軍が交互に動く、マス目の盤面のターン制ファンタジー戦術ゲーム。兵士・弓兵・竜騎兵・魔術師・獣騎兵・槍兵が相性で戦うファンタジー風。ユニットを生産し、街や門を占領して資金を増やし、敵の城の占領か敵全滅を目指す。CPU対戦で先攻・後攻を選択可能。地形で防御が変わるウォーシミュレーション風。">
+<meta name="claude:search" content="グリッドキングダムは、レッド解放軍とブルー帝国軍が交互に動く、マス目の盤面のターン制ファンタジー戦術ゲーム。兵士・弓兵・竜騎兵・魔術師・獣騎兵・槍兵が相性で戦うファンタジー風。ユニットを生産し、街や門を占領して資金を増やし、敵の城の占領か敵全滅を目指す。CPU対戦で先攻・後攻を選択可能。地形で防御が変わるウォーシミュレーション風。">
 <style>
 :root{--bg:#eceae4;--fg:#202326;--pn:#fff;--bd:#c4c0b4;--ac:#2f6fd0}
 @media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1b1e22;--fg:#e8eaed;--pn:#2a2e34;--bd:#475059;--ac:#6aa0f0}}
@@ -43,7 +43,7 @@ button.hl{box-shadow:0 0 0 3px #ffd400;font-weight:700}
 <div class="row">
   <select id="mp"></select>
   <select id="md">
-    <option value="1">対CPU（先攻：レッド同盟軍）</option>
+    <option value="1">対CPU（先攻：レッド解放軍）</option>
     <option value="2">対CPU（後攻：ブルー帝国軍）</option>
   </select>
   <select id="lv">
@@ -88,13 +88,13 @@ button.hl{box-shadow:0 0 0 3px #ffd400;font-weight:700}
   <li>地形：森と山は防御が高く、海は竜騎兵以外は通れません。</li>
   <li>中立の門（灰色）：兵士で占領すると、そこでも生産できます。</li>
   <li>反撃：隣から攻撃されると、射程1のユニットは反撃します。射程2以上のユニットは反撃しません。</li>
-  <li>CPU：弱い・普通・強い・激強の4段階です。対CPU戦では、先攻（レッド同盟軍）または後攻（ブルー帝国軍）を選択できます。</li>
+  <li>CPU：弱い・普通・強い・激強の4段階です。対CPU戦では、先攻（レッド解放軍）または後攻（ブルー帝国軍）を選択できます。</li>
   <li>初めての方は、上の「練兵」ボタンで、チュートリアル（①城の占領 ②戦闘と竜騎兵 ③相性 ④射程と反撃）を遊べます。</li>
   <li>ユニットの相性や性能は、下の「ユニット性能と相性」を開くと確認できます。</li>
 </ul></details></details>
 <details id="ut"><summary>ユニット性能と相性</summary><div id="utb" style="overflow-x:auto"></div></details>
 <script>
-const $=id=>document.getElementById(id),IX='SBDMFP',OC=['#999','#d94a4a','#3a6fd8'],NM=['','レッド同盟軍','ブルー帝国軍'];
+const $=id=>document.getElementById(id),IX='SBDMFP',OC=['#999','#d94a4a','#3a6fd8'],NM=['','レッド解放軍','ブルー帝国軍'];
 const U={
   S:{n:'兵士',l:'兵',c:800,m:3,k:'F',mf:1,r:[1,1],d:[50,90,15,100,45,40]},
   B:{n:'弓兵',l:'弓',c:1500,m:3,k:'F',mf:1,r:[2,3],d:[35,50,100,40,45,95]},
@@ -108,10 +108,10 @@ const CT={F:{'.':1,r:1,f:1,m:2}};
 const TN={'.':'平地',r:'道',f:'森',m:'山',w:'海',c:'街',p:'門',h:'城'},ST={'.':0,r:0,f:2,m:4,w:0,c:3,p:3,h:4};
 const SW={h:'H',H:'h',p:'q',q:'p',a:'b',b:'a'};
 const MAPS=[
-  {n:'草原の遭遇戦',f:'帝国歴195年、暴虐を極めるブルー帝国に反旗を翻したレッド同盟軍は、ヒローイ平原でついに帝国軍本隊と激突した。',r:['hp..f.mm..','ar.f..m..c','prrr.c.ww.','..f.rrr.w.','mm.c.f.rrr']},
-  {n:'渓谷の攻防',f:'帝国軍は同盟の本拠地がクーライ渓谷にあることを発見、主力軍をもって奇襲を行った。',r:['hpa..f..mm','r.rrr.f..m','pcr..wmc..','..rr.ww.f.','f.c.rr.wmm']},
-  {n:'竜の背骨',f:'劣勢に追い込まれた同盟軍は、竜の背骨と呼ばれる難所を抜け、帝国軍の本陣に急襲する作戦にでた。',r:['hpa..ff...','p.rrr.f..c','a.r.f..mm.','rrr.cf.r..','mmrmmmmrmm']},
-  {n:'水の都',f:'帝国軍の主力を撃退した同盟軍は、ついに帝国の首都である水の都チベタイに向かって進軍を開始した。',r:['hpa...ww..','p.rr...w.c','a.r.ff....','rrr..ww.f.','wrwwrrwwrw']},
+  {n:'草原の遭遇戦',f:'帝国歴195年、暴虐を極めるブルー帝国に反旗を翻したレッド解放軍は、ヒローイ平原でついに帝国軍本隊と激突した。',r:['hp..f.mm..','ar.f..m..c','prrr.c.ww.','..f.rrr.w.','mm.c.f.rrr']},
+  {n:'渓谷の攻防',f:'帝国軍は解放軍の本拠地がクーライ渓谷にあることを発見、主力軍をもって奇襲を行った。',r:['hpa..f..mm','r.rrr.f..m','pcr..wmc..','..rr.ww.f.','f.c.rr.wmm']},
+  {n:'竜の背骨',f:'劣勢に追い込まれた解放軍は、竜の背骨と呼ばれる難所を抜け、帝国軍の本陣に急襲する作戦にでた。',r:['hpa..ff...','p.rrr.f..c','a.r.f..mm.','rrr.cf.r..','mmrmmmmrmm']},
+  {n:'水の都',f:'帝国軍の主力を撃退した解放軍は、ついに帝国の首都である水の都チベタイに向かって進軍を開始した。',r:['hpa...ww..','p.rr...w.c','a.r.ff....','rrr..ww.f.','wrwwrrwwrw']},
   {n:'召喚門の決戦',f:'帝城が陥落した帝国軍は、軍事力の源である召喚門を奪取し、最後の反撃に出る。平和のために帝国軍の抵抗を叩け。',r:['hpa..f..m.','p.rr..c..f','a.r.fr.f..','..rrrr.c.m','f.c.nrf..m']}
 ];
 let S,timerId=null,resizeRaf=null;
