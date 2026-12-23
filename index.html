@@ -58,6 +58,7 @@ button.hl{box-shadow:0 0 0 3px #ffd400;font-weight:700}
     <option value="2">練兵② 戦闘と竜騎兵</option>
     <option value="3">練兵③ 相性</option>
     <option value="4">練兵④ 射程と反撃</option>
+    <option value="5">練兵⑤ ユニットの合流</option>
   </select>
   <button id="tb">練兵</button>
 </div>
@@ -87,9 +88,10 @@ button.hl{box-shadow:0 0 0 3px #ffd400;font-weight:700}
   <li>回復：自軍の街・門・城の上にいるユニットは、ターン開始時にHPが2回復します。</li>
   <li>地形：森と山は防御が高く、海は竜騎兵以外は通れません。</li>
   <li>中立の門（灰色）：兵士で占領すると、そこでも生産できます。</li>
+  <li>合流：HPが損耗した同種ユニットに重ねて移動すると（緑色に光るマス）、HPを合算できます。合計が10を超える場合は、隣接する空きマスに余剰HPを持った同種ユニットを配置します。</li>
   <li>反撃：隣から攻撃されると、射程1のユニットは反撃します。射程2以上のユニットは反撃しません。</li>
   <li>CPU：弱い・普通・強い・激強の4段階です。対CPU戦では、先攻（レッド解放軍）または後攻（ブルー帝国軍）を選択できます。</li>
-  <li>初めての方は、上の「練兵」ボタンで、チュートリアル（①城の占領 ②戦闘と竜騎兵 ③相性 ④射程と反撃）を遊べます。</li>
+  <li>初めての方は、上の「練兵」ボタンで、チュートリアル（①城の占領 ②戦闘と竜騎兵 ③相性 ④射程と反撃 ⑤ユニットの合流）を遊べます。</li>
   <li>ユニットの相性や性能は、下の「ユニット性能と相性」を開くと確認できます。</li>
 </ul></details></details>
 <details id="ut"><summary>ユニット性能と相性</summary><div id="utb" style="overflow-x:auto"></div></details>
@@ -156,7 +158,7 @@ function reach(u){
   }
   for(const k in d){
     const[x,y]=k.split(',').map(Number),e=at(x,y);
-    if(e&&e!==u)delete d[k];
+    if(e&&e!==u&&!canMerge(u,e))delete d[k];
   }
   return d;
 }
@@ -197,6 +199,32 @@ function chk(a,d){
   const hasD=S.u.some(e=>e.o===d.o),hasA=S.u.some(e=>e.o===a.o);
   if(!hasD)S.over=a.o;
   else if(!hasA)S.over=d.o;
+}
+const canMerge=(a,b)=>a&&b&&a!==b&&a.o===b.o&&a.t===b.t&&(a.hp<10||b.hp<10);
+function mergeUnits(a,b){
+  const total=a.hp+b.hp;
+  const rem=total-10;
+  b.hp=Math.min(10,total);
+  b.done=true;
+  S.u=S.u.filter(e=>e!==a);
+  if(rem>0){
+    const dirs=[[0,-1],[1,0],[0,1],[-1,0]];
+    let spot=null;
+    for(const[dx,dy]of dirs){
+      const nx=b.x+dx,ny=b.y+dy;
+      if(!inBounds(nx,ny)||at(nx,ny))continue;
+      if(cost(b,nx,ny)<99){spot=[nx,ny];break}
+    }
+    if(spot){
+      spawnUnit(b.t,b.o,spot[0],spot[1],rem,true);
+      S.inf=U[b.t].n+'が合流（HP10）！余剰HP'+rem+'を隣接マスに配置';
+    }else{
+      S.inf=U[b.t].n+'が合流（HP10）！※隣接空きマスなしのため余剰HP'+rem+'は消失';
+    }
+  }else{
+    S.inf=U[b.t].n+'が合流（HP'+b.hp+'）！';
+  }
+  clr();
 }
 const canCap=u=>u&&u.t==='S'&&isBase(S.g[u.y][u.x])&&S.o[u.y][u.x]!==u.o;
 function cap(u){
@@ -339,6 +367,11 @@ function aiT(P,L){
       if(u.t==='S'&&isBase(S.g[y][x])&&S.o[y][x]!==P)s+=15;
       if(s>best){best=s;bk=[x,y]}
     }
+    const tgtUnit=at(bk[0],bk[1]);
+    if(tgtUnit&&tgtUnit!==u&&canMerge(u,tgtUnit)){
+      mergeUnits(u,tgtUnit);
+      return;
+    }
     const mvd=bk[0]!==u.x||bk[1]!==u.y;
     if(mvd)u.cp=0;
     u.x=bk[0];u.y=bk[1];
@@ -449,15 +482,29 @@ const TS=[null,[
   {m:'橙色のマスが、2マス先だけになっています。「攻撃」を押します。',b:'攻撃',w:()=>S.mode==='atk'},
   {m:'敵の兵士（黄色のマス）をタップして、とどめを刺しましょう。',t:[[3,1]],w:()=>!!S.over},
   {m:'勝利！射程1の兵士・竜騎兵・獣騎兵は、隣の敵を攻撃すると反撃を受けます。射程2以上の弓兵・槍兵・魔術師は、離れて撃つので反撃を受けません。弓兵は2〜3マス、槍兵は2マスだけ、魔術師は2〜5マスで、魔術師は移動後に撃てません。位置どりが大切です。'}
+],[
+  {m:'【練兵⑤ ユニットの合流（HP10以下）】HPが損耗した同種ユニット同士を重ねると、HPを合算できます。まずはHP4の兵士（黄色）をタップしましょう。',t:[[0,1]],w:()=>S.mode==='sel'},
+  {m:'緑色に光るマスが合流できる味方です。隣のHP5の兵士（黄色）をタップして重ねましょう。',t:[[1,1]],w:()=>S.mode===''&&S.u.filter(u=>u.o===1&&u.t==='S').length===3},
+  {m:'4 + 5 = 9 で、HP10以下のため1つのユニット（HP9）に合流しました！次は合計が10を超える場合です。右側のHP6の兵士（黄色）をタップしましょう。',t:[[4,1]],w:()=>S.mode==='sel'},
+  {m:'隣のHP7の兵士（黄色）に重ねましょう。合計が10を超えると、どうなるか見てみましょう。',t:[[5,1]],w:()=>S.mode===''&&S.u.filter(u=>u.o===1&&u.t==='S'&&u.hp===10).length>=1},
+  {m:'6 + 7 = 13 なので、合流先はHP10になり、余剰分のHP3を持った同じ兵士が隣接する空きマスに配置されました！合流したユニットは行動済みになります。「ターン終了」を押して、相手の番に進みましょう。',b:'ターン終了',w:()=>S.day===2&&S.tn===1},
+  {m:()=>'ブルー帝国軍の兵士が攻撃してきて、お互いに損耗しました（こちらのHP10の兵士はHP'+(at(5,1)?at(5,1).hp:'?')+'、相手はHP'+(foe()?foe().hp:'?')+'）。こちらの番です。HPの減った赤兵士（黄色のマス）をタップしましょう。',t:[[5,1]],w:()=>S.mode==='sel'},
+  {m:'その場にとどまるときは、自分のいるマスをタップします。',t:[[5,1]],w:()=>S.mode==='act'},
+  {m:'「攻撃」を押して、敵のブルー兵士に反撃しましょう。',b:'攻撃',w:()=>S.mode==='atk'},
+  {m:'隣のブルー兵士（黄色のマス）をタップして倒しましょう！',t:[[6,1]],w:()=>!!S.over},
+  {m:'勝利！ユニットの合流と、合流後の戦闘・回復の流れをマスターしました！'}
 ]];
-const TD=[null,{r:TM,u:[]},{r:TM,u:[]},{r:PL,u:[['S',1,1,1,10],['B',1,1,2,10],['D',1,0,0,10],['B',2,3,1,9],['D',2,4,2,10],['S',2,4,0,10]]},{r:PL,u:[['S',1,2,1,10],['B',1,0,1,10],['P',1,0,2,10],['S',2,3,1,10]]}];
-const TT=['','城を占領する','戦って全滅させる','相性（三すくみ）','射程と反撃'];
+const TD=[null,{r:TM,u:[]},{r:TM,u:[]},{r:PL,u:[['S',1,1,1,10],['B',1,1,2,10],['D',1,0,0,10],['B',2,3,1,9],['D',2,4,2,10],['S',2,4,0,10]]},{r:PL,u:[['S',1,2,1,10],['B',1,0,1,10],['P',1,0,2,10],['S',2,3,1,10]]},{r:PL,u:[['S',1,0,1,4],['S',1,1,1,5],['S',1,4,1,6],['S',1,5,1,7],['S',2,6,1,6]]}];
+const TT=['','城を占領する','戦って全滅させる','相性（三すくみ）','射程と反撃','ユニットの合流'];
 function tutStep(){return TS[S.tut.n][S.tut.i]}
 function tutChk(){const T=S.tut;if(!T)return;let g=0;while(g++<6){const st=TS[T.n][T.i];if(!st||!st.w||!st.w())break;T.i++}}
-function tutMsg(){const T=S.tut;if(!T)return;const L=TS[T.n],st=L[T.i];$('tp').textContent='練兵'+'①②③④'[T.n-1]+' '+Math.min(T.i+1,L.length-1)+' / '+(L.length-1);
+function tutMsg(){const T=S.tut;if(!T)return;const L=TS[T.n],st=L[T.i];$('tp').textContent='練兵'+'①②③④⑤'[T.n-1]+' '+Math.min(T.i+1,L.length-1)+' / '+(L.length-1);
 $('tm').textContent=T.busy?'ブルー帝国軍の番です…':typeof st.m==='function'?st.m():st.m}
 function tutBtn(t){if(!S.tut||S.over)return 1;if(S.tut.busy)return 0;const st=tutStep();return st&&st.b&&t.startsWith(st.b)?2:0}
-function tutEnemy(n){if(n===2){const m=me('S');if(!m)return;const e=spawnUnit('S',2,3,1,10,true);S.f[2]-=U.S.c;atk(e,m)}}
+function tutEnemy(n){
+  if(n===2){const m=me('S');if(!m)return;const e=spawnUnit('S',2,3,1,10,true);S.f[2]-=U.S.c;atk(e,m)}
+  else if(n===5){const m=at(5,1),e=foe();if(m&&e)atk(e,m)}
+}
 function tutEnd(){
   const T=S.tut;T.busy=1;clr();endTurn();
   clearTimer();
@@ -473,7 +520,7 @@ function loadT(n){
   S=makeState(D.r,{tut:{n,i:0,busy:0},cpuSide:0});
   D.u.forEach(a=>spawnUnit(a[0],a[1],a[2],a[3],a[4],false));
   $('tut').style.display='block';
-  $('fn').textContent='練兵'+'①②③④'[n-1]+' '+TT[n];
+  $('fn').textContent='練兵'+'①②③④⑤'[n-1]+' '+TT[n];
   $('ft').textContent='光っている場所を、順番に操作してください。';
   begin();tutChk();ui();draw();
 }
@@ -485,7 +532,7 @@ function ui(){
   const B=$('bt');B.innerHTML='';
   const b=(t,f,p)=>{const k=tutBtn(t);if(!k)return;const e=document.createElement('button');e.textContent=t;e.onclick=()=>{f();if(S.tut)tutChk();ui();draw()};e.className=(p?'p':'')+(k===2?' hl':'');B.append(e)};
   if(S.over){
-    if(S.tut){const n=S.tut.n;b(n<4?'練兵'+'①②③④'[n]+' へ進む':'通常対戦を始める',n<4?()=>loadT(n+1):load,1);b('練兵'+'①②③④'[n-1]+'をやり直す',()=>loadT(n))}
+    if(S.tut){const n=S.tut.n;b(n<5?'練兵'+'①②③④⑤'[n]+' へ進む':'通常対戦を始める',n<5?()=>loadT(n+1):load,1);b('練兵'+'①②③④⑤'[n-1]+'をやり直す',()=>loadT(n))}
     else b('もう一度遊ぶ',load,1);
     return;
   }
@@ -515,7 +562,7 @@ function draw(){
     x.fillStyle=TC[g]||TC['.'];x.fillRect(px,py,t,t);x.strokeStyle='rgba(0,0,0,.12)';x.strokeRect(px,py,t,t);x.font=(t*.4)+'px sans-serif';
     if(isBase(g)){x.fillStyle=OC[S.o[j][i]];x.fillRect(px+t*.15,py+t*.15,t*.7,t*.7);x.fillStyle='#fff';x.fillText({c:'街',p:'門',h:'城'}[g],px+t/2,py+t/2)}
     else if(g==='f'||g==='m'){x.fillStyle='rgba(0,0,0,.35)';x.fillText(g==='f'?'♣':'▲',px+t/2,py+t/2)}
-    if(S.mv[i+','+j]!==undefined){x.fillStyle='rgba(255,255,255,.45)';x.fillRect(px,py,t,t)}
+    if(S.mv[i+','+j]!==undefined){const mu=at(i,j);x.fillStyle=(mu&&mu!==S.sel&&canMerge(S.sel,mu))?'rgba(80,220,120,.5)':'rgba(255,255,255,.45)';x.fillRect(px,py,t,t)}
   }
   const atkPreview=[];
   if((S.mode==='act'||S.mode==='atk')&&S.sel){
@@ -589,12 +636,17 @@ $('cv').addEventListener('pointerup',e=>{
     if(d){atk(S.sel,d);fin()}else{S.mode='act';S.tg=[]}
   }else if(S.mode==='sel'){
     if(S.mv[x+','+y]!==undefined){
-      const s=S.sel;S.mvd=x!==s.x||y!==s.y;
-      if(S.mvd)s.cp=0;s.x=x;s.y=y;S.mv={};S.mode='act';
-      const ts=(!U[s.t].mf&&S.mvd)?[]:tgts(s,s.x,s.y);
-      if(ts.length===1){
-        const d=ts[0],dd=dmg(s,d),cd=canCounter(s,d)&&d.hp-dd>0?dmg({t:d.t,hp:d.hp-dd,x:d.x,y:d.y},s):0;
-        S.inf+=' ｜ 予想ダメ：→'+dd+(cd?' / 反撃'+cd:'');
+      const s=S.sel;
+      if(u&&u!==s&&canMerge(s,u)){
+        mergeUnits(s,u);
+      }else{
+        S.mvd=x!==s.x||y!==s.y;
+        if(S.mvd)s.cp=0;s.x=x;s.y=y;S.mv={};S.mode='act';
+        const ts=(!U[s.t].mf&&S.mvd)?[]:tgts(s,s.x,s.y);
+        if(ts.length===1){
+          const d=ts[0],dd=dmg(s,d),cd=canCounter(s,d)&&d.hp-dd>0?dmg({t:d.t,hp:d.hp-dd,x:d.x,y:d.y},s):0;
+          S.inf+=' ｜ 予想ダメ：→'+dd+(cd?' / 反撃'+cd:'');
+        }
       }
     }else if(u&&u.o===S.tn&&!u.done&&u!==S.sel)pick(u);
     else clr();
