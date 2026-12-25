@@ -115,9 +115,10 @@ const MAPS=[
   {n:'召喚門の決戦',f:'帝城が陥落した帝国軍は、軍事力の源である召喚門を奪取し、最後の反撃に出る。平和のために帝国軍の抵抗を叩け。',r:['hpa..f..m.','p.rr..c..f','a.r.fr.f..','..rrrr.c.m','f.c.nrf..m']}
 ];
 const DEFAULT_AI4_W={
-  atkWeight:2.4,advanceWeight:2.7,focusWeight:0.65,lethalPenalty:9.0,counterWeight:1.05,
+  atkWeight:2.4,advanceWeight:7.0,focusWeight:0.36,lethalPenalty:9.0,counterWeight:1.05,
   terrainWeight:0.75,healBaseBonus:5.0,capBaseBonus:18,castleRushBonus:32,
-  defendCastleWeight:13.0,defendGateWeight:5.5,predictBuildWeight:0.65,costPenalty:0.1
+  defendCastleWeight:13.0,defendGateWeight:5.5,predictBuildWeight:0.65,costPenalty:0.1,
+  defendTownWeight:3.2,rushWeight:2.5,mergeWallPenalty:5,diversityBonus:0.25,rangedFirstBonus:1.5
 };
 let AI4_W={...DEFAULT_AI4_W};
 try{const saved=localStorage.getItem('gk_ai4_w');if(saved)AI4_W={...DEFAULT_AI4_W,...JSON.parse(saved)}}catch(_){}
@@ -197,35 +198,91 @@ function fin(){if(S.sel&&S.u.includes(S.sel))S.sel.done=true;clr()}
 
 function aiT(P,L){
   const R=Math.random,Q=3-P,cn={S:'D',B:'S',D:'B',M:'S',F:'D',P:'B'},ks=Object.keys(U);
-  const my=()=>S.u.filter(e=>e.o===P),enU=()=>S.u.filter(e=>e.o===Q),W=AI4_W;
+  const my=()=>S.u.filter(e=>e.o===P),enU=()=>S.u.filter(e=>e.o===Q),W=AI4_W,A4=L===4;
+  let ver=0,saveDecision=null;const ERC={v:-1,list:[]},used={},tgtUsed=new Map(),roles=new Map(),builtNow=[];
+  const PCM=new Map();
+  const pathCost=(u,tx,ty)=>{
+    const mk=U[u.t].k+'|'+u.x+','+u.y+'|'+tx+','+ty;if(PCM.has(mk))return PCM.get(mk);
+    const res=pathCost0(u,tx,ty);PCM.set(mk,res);return res;
+  };
+  const pathCost0=(u,tx,ty)=>{
+    const d={[u.x+','+u.y]:0},q=[[0,u.x,u.y]];
+    while(q.length){
+      let bi=0;for(let i=1;i<q.length;i++)if(q[i][0]<q[bi][0])bi=i;
+      const[cd,x,y]=q.splice(bi,1)[0];if(x===tx&&y===ty)return cd;if(cd>(d[x+','+y]??1e9))continue;
+      for(const[dx,dy]of[[1,0],[-1,0],[0,1],[0,-1]]){const nx=x+dx,ny=y+dy;if(!inBounds(nx,ny))continue;const c=cd+cost(u,nx,ny);if(c>=99)continue;const nk=nx+','+ny;if(d[nk]===undefined||c<d[nk]){d[nk]=c;q.push([c,nx,ny])}}
+    }
+    return 99;
+  };
   const enemyCapThreats=()=>{
-    const list=[];
+    const list=[],en=enU().filter(e=>e.t==='S');
     for(let y=0;y<S.H;y++)for(let x=0;x<S.W;x++){
-      if(isBase(S.g[y][x])&&S.o[y][x]===P){
-        const isCastle=S.g[y][x]==='h';let bestEta=99,nearest=null;
-        for(const e of enU()){if(e.t!=='S')continue;const eta=Math.max(1,Math.ceil(dist(e,x,y)/U.S.m));if(eta<bestEta){bestEta=eta;nearest=e}}
-        if(nearest&&bestEta<=4)list.push({x,y,isCastle,eta:bestEta,urgency:(isCastle?W.defendCastleWeight:W.defendGateWeight)/bestEta});
-      }
+      if(!(isBase(S.g[y][x])&&S.o[y][x]===P))continue;
+      const g=S.g[y][x],isCastle=g==='h';let bestEta=99,nearest=null;
+      for(const e of en){const eta=Math.max(1,Math.ceil((A4?pathCost(e,x,y):dist(e,x,y))/U.S.m));if(eta<bestEta){bestEta=eta;nearest=e}}
+      if(nearest&&bestEta<=4){const base=isCastle?W.defendCastleWeight:(A4&&g==='c'?W.defendTownWeight:W.defendGateWeight);list.push({x,y,isCastle,eta:bestEta,urgency:base/bestEta,e:nearest})}
     }
     return list;
   };
-  const predictEnemyMix=()=>{
-    const en=enU(),ec={};ks.forEach(k=>ec[k]=0);en.forEach(e=>ec[e.t]++);
-    let bases=0;for(let y=0;y<S.H;y++)for(let x=0;x<S.W;x++)if(S.o[y][x]===Q)bases++;
-    const estFunds=S.f[Q]+bases*1000,pred={...ec};
-    if(ks.some(k=>U[k].c<=estFunds)){const fav=estFunds>=2000&&S.day>=2?(ec.S>=2?'D':'B'):'S';pred[fav]=(pred[fav]||0)+(estFunds>=2000?2:1)}
-    const tot=Object.values(pred).reduce((a,b)=>a+b,0)||1,mix={};ks.forEach(k=>mix[k]=(pred[k]||0)/tot);return mix;
-  };
-  const focusThreat=(u,x,y,en)=>{
-    const uu={...u,x,y};let totalDmg=0,lethalRisk=0,hitCount=0;
-    for(const e of en){
-      const n=Math.abs(e.x-x)+Math.abs(e.y-y),D=U[e.t],maxR=D.mf?D.m+D.r[1]:D.r[1],minR=D.mf?0:D.r[0];
-      if(n<=maxR&&n>=minR&&dRatio(e.t,u.t)>0){
-        const d=dmg(e,uu);totalDmg+=d*U[u.t].c/1000;hitCount++;
-        if(d>=u.hp)lethalRisk+=U[u.t].c/1000*W.lethalPenalty;else if(d>=u.hp*.75)lethalRisk+=U[u.t].c/1000*2.2;
-      }
+  const eReach=()=>{
+    if(ERC.v!==ver){
+      ERC.v=ver;
+      ERC.list=enU().map(e=>{
+        const D=U[e.t],tiles=D.mf?Object.keys(reach(e)).map(k=>k.split(',').map(Number)):[[e.x,e.y]],set=new Set();
+        for(const[tx,ty]of tiles)for(let dy=-D.r[1];dy<=D.r[1];dy++)for(let dx=-D.r[1];dx<=D.r[1];dx++){
+          const n=Math.abs(dx)+Math.abs(dy);if(n<D.r[0]||n>D.r[1])continue;const nx=tx+dx,ny=ty+dy;if(inBounds(nx,ny))set.add(nx+','+ny);
+        }
+        return{e,set};
+      });
     }
-    return (totalDmg*(hitCount>=2?(1+(hitCount-1)*.45):1)+lethalRisk)*W.focusWeight*(u.hp<=4?1.65:u.hp<=6?1.25:1);
+    return ERC.list;
+  };
+  const lookahead=(u,x,y)=>{
+    const uu={...u,x,y},hits=[],key=x+','+y;
+    for(const{e,set}of eReach()){if(set.has(key)&&dRatio(e.t,u.t)>0)hits.push(dmg(e,uu))}
+    hits.sort((a,b)=>b-a);let rem=u.hp,loss=0,killed=false;
+    for(const d of hits){const t=Math.min(rem,d);loss+=t;rem-=t;if(rem<=0){killed=true;break}}
+    const c=U[u.t].c/1000;
+    return{killed,n:hits.length,val:(loss*c*(1+(hits.length>=2?.2*(hits.length-1):0))+(killed?W.lethalPenalty*c:0))*W.focusWeight*(u.hp<=4?1.65:u.hp<=6?1.25:1)};
+  };
+  const calcRush=()=>{
+    const cs=[],mc=[];
+    for(let y=0;y<S.H;y++)for(let x=0;x<S.W;x++)if(S.g[y][x]==='h'){if(S.o[y][x]!==P)cs.push([x,y]);else mc.push([x,y])}
+    const turns=(u,cx,cy)=>{const onT=u.x===cx&&u.y===cy,pc=onT?0:pathCost(u,cx,cy);if(pc>=99)return 99;const mv=pc<=0?0:Math.ceil(pc/U.S.m),cap=Math.ceil((onT?(u.cp||20):20)/u.hp);return Math.max(mv,1)+cap-1};
+    let bm=99,ru=null,gx=0,gy=0,be=99;
+    for(const u of my()){if(u.t!=='S')continue;for(const[cx,cy]of cs){const t=turns(u,cx,cy);if(t<bm){bm=t;ru=u;gx=cx;gy=cy}}}
+    for(const e of enU()){if(e.t!=='S')continue;for(const[cx,cy]of mc){const t=turns(e,cx,cy);if(t<be)be=t}}
+    return{ru,gx,gy,rush:!!ru&&bm<=3&&bm<=be,defend:be<bm&&be<=3};
+  };
+  const nearEnemyBaseDist=u=>{let d=99;for(let y=0;y<S.H;y++)for(let x=0;x<S.W;x++)if(isBase(S.g[y][x])&&S.o[y][x]!==P)d=Math.min(d,dist(u,x,y));return d};
+  const assignRoles=()=>{
+    roles.clear();const mine=my(),en=enU(),th=enemyCapThreats().sort((a,b)=>b.urgency-a.urgency);
+    const sw=mine.filter(u=>u.t==='S'&&u.hp>=5).sort((a,b)=>nearEnemyBaseDist(a)-nearEnemyBaseDist(b));
+    sw.slice(0,Math.max(1,Math.ceil(sw.length/2))).forEach(u=>roles.set(u,'占領'));
+    if(th.length){const t0=th[0];mine.filter(u=>!roles.has(u)).sort((a,b)=>dist(a,t0.x,t0.y)-dist(b,t0.x,t0.y)).slice(0,2).forEach(u=>{if(dist(u,t0.x,t0.y)<=5)roles.set(u,'防衛')})}
+    const hasD=en.some(e=>e.t==='D'),hasF=en.some(e=>e.t==='F');
+    mine.forEach(u=>{if(roles.has(u))return;const v=Math.max(hasD?dRatio(u.t,'D'):0,hasF?dRatio(u.t,'F'):0);roles.set(u,v>=70?'対空騎':'遊撃')});
+  };
+  const mergeScore=(u,mu)=>{
+    const total=u.hp+mu.hp,own=(x,y)=>isBase(S.g[y][x])&&S.o[y][x]===P,en=enU();
+    const front=v=>{let d=99;for(const e of en)d=Math.min(d,dist(e,v.x,v.y));return d<=4};
+    const wall=front(u)&&!front(mu)?1:0;
+    if(total<=10){
+      const healSep=(own(u.x,u.y)?2:0)+(own(mu.x,mu.y)?2:0),healMrg=own(mu.x,mu.y)?2:0;
+      const sc=(u.hp<=5&&mu.hp<=5?1:0)+(healMrg-healSep)*1.2+(total>=9?.8:0)-wall*W.mergeWallPenalty;
+      return sc>.8?sc+2:null;
+    }
+    const rem=total-10;let spot=false;
+    for(const[dx,dy]of[[0,-1],[1,0],[0,1],[-1,0]]){const nx=mu.x+dx,ny=mu.y+dy;if(inBounds(nx,ny)&&!at(nx,ny)&&cost(mu,nx,ny)<99){spot=true;break}}
+    const healSep=(own(u.x,u.y)?Math.min(2,10-u.hp):0)+(own(mu.x,mu.y)?Math.min(2,10-mu.hp):0);
+    const sc=1.5+(rem>=4?1:0)+(own(mu.x,mu.y)?1:0)-(spot?0:rem*.8)-healSep*.9-wall*W.mergeWallPenalty*.6;
+    return sc>1?sc+3:null;
+  };
+  const forecastWeights=()=>{
+    const en=enU(),w={},mine={};ks.forEach(k=>{w[k]=0;mine[k]=0});en.forEach(e=>w[e.t]++);my().forEach(u=>mine[u.t]++);
+    let bk='S',bs=-1e9;ks.forEach(k=>{let s=0;ks.forEach(j=>{s+=mine[j]*(dRatio(k,j)-dRatio(j,k))/100});if(s>bs){bs=s;bk=k}});
+    let ng=0;for(let y=0;y<S.H;y++)for(let x=0;x<S.W;x++)if(S.g[y][x]==='p'&&S.o[y][x]===Q)ng++;
+    w[bk]+=.8*ng;return w;
   };
   const ev=(u,e,uu)=>{
     const dd=Math.min(e.hp,dmg(u,e));let v=dd*U[e.t].c/1000;
@@ -239,52 +296,96 @@ function aiT(P,L){
     for(const e of en){const n=Math.abs(e.x-x)+Math.abs(e.y-y),D=U[e.t];if(n<=(D.mf?D.m+D.r[1]:D.r[1])&&(D.mf||n>=D.r[0])&&dRatio(e.t,u.t)>0)t+=Math.min(u.hp,dmg(e,uu))*U[u.t].c/1000}
     return t*.35;
   };
-  const pickBuildType=()=>{
+  const pickBuildType=(gx,gy)=>{
     if(S.f[P]<MIN_COST)return null;
     const en=enU(),ec={};ks.forEach(k=>ec[k]=0);en.forEach(e=>ec[e.t]++);
     const nI=my().filter(e=>e.t==='S').length;let t=null;
     if(L>=3){
       const wS=Math.min(4,1+Math.ceil(S.day/3)),tot=en.length||1;
       if(nI<2||(nI<wS&&R()<.5))t='S';
-      else{
-        const predMix=L===4?predictEnemyMix():null,threats=L===4?enemyCapThreats():[],urgentCastle=threats.some(thItem=>thItem.isCastle&&thItem.eta<=2);
+      else if(A4){
+        const th=enemyCapThreats(),urgentCastle=th.some(i=>i.isCastle&&i.eta<=2),PW=forecastWeights(),sumPW=Object.values(PW).reduce((a,b)=>a+b,0)||1;
+        const myCombat=my().filter(u=>u.t!=='S').length,enCombat=en.filter(e=>e.t!=='S').length,suff=!th.length&&myCombat>=enCombat+1&&S.day>=3;
+        let income=0;for(let y=0;y<S.H;y++)for(let x=0;x<S.W;x++)if(S.o[y][x]===P)income+=1000;
+        const premMin=Math.min(...ks.filter(k=>U[k].c>=1800).map(k=>U[k].c));
+        if(saveDecision===null){
+          S.sv=S.sv||{1:0,2:0};
+          saveDecision=suff&&S.f[P]<premMin&&S.f[P]+income>=premMin&&!S.sv[P]&&!urgentCastle;
+          S.sv[P]=saveDecision?1:0;
+        }
+        if(saveDecision)return null;
+        let dn=99;if(gx!==undefined)for(const e of en)dn=Math.min(dn,Math.abs(e.x-gx)+Math.abs(e.y-gy));
         let bs=-1e9;
         ks.forEach(k=>{
           if(U[k].c>S.f[P])return;
-          let s=0;ks.forEach(j=>{s+=ec[j]*(dRatio(k,j)-dRatio(j,k))/100});s=s/tot-W.costPenalty*U[k].c/1000;
-          if(L===4&&predMix){
-            let ps=0;ks.forEach(j=>{ps+=predMix[j]*(dRatio(k,j)-dRatio(j,k))/100});
-            s+=ps*W.predictBuildWeight*Math.min(1.35,U[k].m/4)+(urgentCastle&&k==='S'?.9:0)+(en.some(e=>e.t==='D')&&(k==='B'||k==='P')?.25:0)+R()*.08;
-          }else s+=R()*(L===3?.5:.15);
+          let s=0;ks.forEach(j=>{s+=PW[j]*(dRatio(k,j)-dRatio(j,k))/100});s=s/sumPW-W.costPenalty*U[k].c/1000;
+          if(dn<99){const eta=Math.ceil(Math.max(0,dn-U[k].r[1])/U[k].m);s-=.08*Math.max(0,eta-2)}
+          s+=builtNow.includes(k)?-W.diversityBonus:W.diversityBonus*.6;
+          if(urgentCastle&&k==='S')s+=.9;
+          if(en.some(e=>e.t==='D')&&(k==='B'||k==='P'))s+=.25;
+          if(suff&&U[k].c>=1800)s+=.3;
+          s+=R()*.08;if(s>bs){bs=s;t=k}
+        });
+      }else{
+        let bs=-1e9;
+        ks.forEach(k=>{
+          if(U[k].c>S.f[P])return;
+          let s=0;ks.forEach(j=>{s+=ec[j]*(dRatio(k,j)-dRatio(j,k))/100});s=s/tot-W.costPenalty*U[k].c/1000+R()*.5;
           if(s>bs){bs=s;t=k}
         });
       }
-      if(!t&&U.S.c<=S.f[P])t='S';
+      if(!t&&!saveDecision&&U.S.c<=S.f[P])t='S';
     }else{
       const mx=[...ks].sort((a,b)=>ec[b]-ec[a])[0],c=cn[mx],pool=nI<2?['S']:L===1?ks:[c,c,...ks];
       t=pool[R()*pool.length|0];if(U[t].c>S.f[P])t=U.S.c<=S.f[P]?'S':null;
     }
     return (t&&U[t].c<=S.f[P])?t:null;
   };
-  const bestPlanForUnit=(u,threats)=>{
-    const en=enU();let gl=null,bd=99;
-    if(u.t==='S'){for(let y=0;y<S.H;y++)for(let x=0;x<S.W;x++)if(isBase(S.g[y][x])&&S.o[y][x]!==P){const n=dist(u,x,y)-(L===4?(S.g[y][x]==='h'?3.5:S.g[y][x]==='p'?1.5:0):0);if(n<bd){bd=n;gl=[x,y]}}}
-    else en.forEach(e=>{const n=dist(u,e.x,e.y)-(L===4&&e.t==='S'?2.5:0);if(n<bd){bd=n;gl=[e.x,e.y]}});
+  const bestPlanForUnit=(u,threats,rs)=>{
+    const en=enU(),role=A4?(roles.get(u)||(u.t==='S'?'占領':'遊撃')):null;
+    let gl=null,bd=99,glKey=null;
+    if(u.t==='S'){for(let y=0;y<S.H;y++)for(let x=0;x<S.W;x++)if(isBase(S.g[y][x])&&S.o[y][x]!==P){const n=dist(u,x,y)-(A4?(S.g[y][x]==='h'?3.5:S.g[y][x]==='p'?1.5:0):0)+(A4?3*(used[x+','+y]||0):0);if(n<bd){bd=n;gl=[x,y];glKey=x+','+y}}}
+    else en.forEach(e=>{const n=dist(u,e.x,e.y)-(A4&&e.t==='S'?2.5:0);if(n<bd){bd=n;gl=[e.x,e.y]}});
     if(!gl)gl=[0,0];
-    const Rc=reach(u),nz=[14,1,.3,.05][L-1];let bestScore=-1e9,bestPlan=null;
+    let hold=false;
+    if(A4&&u.t==='S'&&isBase(S.g[u.y][u.x])&&S.o[u.y][u.x]!==P&&(u.cp||0)>0&&(u.cp||0)<20){
+      const fin=(u.cp||20)-u.hp<=0;hold=fin||!lookahead(u,u.x,u.y).killed;
+    }
+    const Rc=reach(u),nz=[14,1,.3,.05][L-1],lastEnemy=en.length===1;let bestScore=-1e9,bestPlan=null;
     for(const k in Rc){
-      const[x,y]=k.split(',').map(Number),mv=x!==u.x||y!==u.y,mu=at(x,y),mergeCase=mu&&mu!==u&&canMerge(u,mu);
+      const[x,y]=k.split(',').map(Number),mv=x!==u.x||y!==u.y;
+      if(hold&&mv)continue;
+      const mu=at(x,y),mergeCase=mu&&mu!==u&&canMerge(u,mu);
       const ts=(mv&&!U[u.t].mf)?[]:tgts(u,x,y),uu={...u,x,y};
-      let s=R()*nz,target=null,action='wait';
-      if(mergeCase){s+=7+(u.hp+mu.hp===10?3.5:1.5);action='merge'}
-      else if(L===4){
-        if(ts.length){const ranked=ts.map(e=>({e,v:ev(u,e,uu)})).sort((a,b)=>b.v-a.v);target=ranked[0].e;s+=ranked[0].v*W.atkWeight+(dmg(u,target)>=target.hp?6.5:0);action='atk'}
-        else s-=(Math.abs(gl[0]-x)+Math.abs(gl[1]-y))*W.advanceWeight;
-        s-=thr(u,x,y,en)*(u.hp<=4?1.7:1)+focusThreat(u,x,y,en);
+      let s=R()*nz,target=null,action='wait',kill=false;
+      if(mergeCase){
+        if(A4){const ms=mergeScore(u,mu);if(ms===null)continue;s+=ms}else s+=7+(u.hp+mu.hp===10?3.5:1.5);
+        action='merge';
+      }else if(A4){
+        const rushMe=rs&&rs.rush&&rs.ru===u;
+        if(ts.length){
+          const ranked=ts.map(e=>({e,v:ev(u,e,uu)})).sort((a,b)=>b.v-a.v);target=ranked[0].e;
+          kill=dmg(u,target)>=target.hp;
+          s+=ranked[0].v*W.atkWeight*(role==='占領'&&!kill?.85:1)+(kill?6.5:0);
+          if(role==='対空騎'&&(target.t==='D'||target.t==='F'))s+=2;
+          const tu=tgtUsed.get(target)||0;if(tu>=1&&!kill)s-=1.2*tu;
+          if(kill&&lastEnemy)s+=1e5;
+          action='atk';
+        }else s-=(Math.abs(gl[0]-x)+Math.abs(gl[1]-y))*W.advanceWeight*(role==='占領'?1.25:1);
+        const la=lookahead(u,x,y);s-=la.val*(rushMe?.4:1);
         if(U[u.t].k!=='A')s+=ST[S.g[y][x]]*W.terrainWeight;
         if(u.hp<=6&&S.o[y][x]===P&&isBase(S.g[y][x]))s+=W.healBaseBonus;
-        for(const thItem of threats){s+=thItem.urgency/(1+dist(uu,thItem.x,thItem.y));if(target&&dist(target,thItem.x,thItem.y)<=2)s+=thItem.urgency*.75}
-        if(u.t==='S'&&isBase(S.g[y][x])&&S.o[y][x]!==P){const cpLeft=(u.cp||20)-u.hp;s+=W.capBaseBonus+(S.g[y][x]==='h'?(cpLeft<=0?W.castleRushBonus:14):0);action='cap'}
+        for(const th of threats){
+          const urg=th.urgency*(rs&&rs.defend?1.5:1);
+          s+=urg/(1+dist(uu,th.x,th.y));if(target&&dist(target,th.x,th.y)<=2)s+=urg*.75;
+          if(x===th.x&&y===th.y&&!mergeCase)s+=urg*1.2;
+        }
+        if(role==='防衛'&&threats.length){const t0=[...threats].sort((a,b)=>b.urgency-a.urgency)[0];s+=3.2/(1+dist(uu,t0.x,t0.y))}
+        if(rushMe)s-=dist(uu,rs.gx,rs.gy)*W.rushWeight;
+        if(u.t==='S'&&isBase(S.g[y][x])&&S.o[y][x]!==P){
+          const cpLeft=((x===u.x&&y===u.y)?(u.cp||20):20)-u.hp;
+          s+=W.capBaseBonus+(S.g[y][x]==='h'?(cpLeft<=0?1e5:14):(cpLeft<=0?6:0));action='cap';
+        }
       }else{
         const aw=[1,2,2.5,2.2][L-1];
         if(ts.length){target=[...ts].sort((a,b)=>dmg(u,b)*U[b.t].c-dmg(u,a)*U[a.t].c)[0];s+=dmg(u,target)*U[target.t].c/1000*aw+(L>1?ST[S.g[y][x]]:0);action='atk'}
@@ -292,7 +393,7 @@ function aiT(P,L){
         if(L===3)s-=en.filter(e=>dist(e,x,y)<=U[e.t].m+U[e.t].r[1]).reduce((a,e)=>a+dRatio(e.t,u.t),0)/100*U[u.t].c/1000;
         if(u.t==='S'&&isBase(S.g[y][x])&&S.o[y][x]!==P){s+=15;action='cap'}
       }
-      if(s>bestScore){bestScore=s;bestPlan={x,y,action,target,score:s}}
+      if(s>bestScore){bestScore=s;bestPlan={x,y,action,target,kill,glKey,score:s}}
     }
     return bestPlan;
   };
@@ -302,12 +403,13 @@ function aiT(P,L){
     if(plan.action==='merge'&&tgtUnit&&tgtUnit!==u&&canMerge(u,tgtUnit)){mergeUnits(u,tgtUnit);return}
     const mvd=plan.x!==u.x||plan.y!==u.y;if(mvd)u.cp=0;u.x=plan.x;u.y=plan.y;
     let ts=(mvd&&!U[u.t].mf)?[]:tgts(u,u.x,u.y);
-    if(L===4){
+    if(A4){
       if(u.t==='S'&&S.g[u.y][u.x]==='h'&&S.o[u.y][u.x]!==P&&((u.cp||20)-u.hp)<=0){cap(u);if(!S.over&&S.u.includes(u))u.done=true;return}
       ts=ts.filter(e=>ev(u,e,u)>=0).sort((a,b)=>ev(u,b,u)-ev(u,a,u));
-      if(canCap(u)&&(u.cp||20)-u.hp<=u.hp){cap(u);if(S.over)return}
-      else if(ts.length){atk(u,ts[0]);if(S.over)return}
-      else if(canCap(u)){cap(u);if(S.over)return}
+      if(canCap(u)&&(u.cp||20)-u.hp<=u.hp){cap(u);used[u.x+','+u.y]=(used[u.x+','+u.y]||0)+1;if(S.over)return}
+      else if(ts.length){tgtUsed.set(ts[0],(tgtUsed.get(ts[0])||0)+1);atk(u,ts[0]);if(S.over)return}
+      else if(canCap(u)){cap(u);used[u.x+','+u.y]=(used[u.x+','+u.y]||0)+1;if(S.over)return}
+      else if(u.t==='S'&&plan.glKey&&!canCap(u))used[plan.glKey]=(used[plan.glKey]||0)+1;
     }else{
       ts.sort((a,b)=>dmg(u,b)*U[b.t].c-dmg(u,a)*U[a.t].c);
       if(L>1&&canCap(u)){cap(u);if(S.over)return}
@@ -316,13 +418,17 @@ function aiT(P,L){
     }
     if(S.u.includes(u))u.done=true;
   };
-  const actUnit=u=>{if(!S.u.includes(u)||u.done||S.over)return;if(L===1&&R()<.25){u.done=true;return}executePlan(u,bestPlanForUnit(u,L===4?enemyCapThreats():[]))};
-  if(L===4){
-    let safety=0;
+  const actUnit=u=>{if(!S.u.includes(u)||u.done||S.over)return;if(L===1&&R()<.25){u.done=true;return}executePlan(u,bestPlanForUnit(u,A4?enemyCapThreats():[],A4?calcRush():null));ver++};
+  if(A4){
+    assignRoles();let safety=0;
     while(!S.over&&safety++<120){
-      const threats=enemyCapThreats();let pick=null,bestPlan=null;
-      for(const u of my()){if(u.done)continue;const pl=bestPlanForUnit(u,threats);if(!bestPlan||pl.score>bestPlan.score){bestPlan=pl;pick=u}}
-      if(!pick||!bestPlan)break;executePlan(pick,bestPlan);
+      const threats=enemyCapThreats(),rs=calcRush();let pick=null,bestPlan=null,bestSel=-1e9;
+      for(const u of my()){
+        if(u.done)continue;const pl=bestPlanForUnit(u,threats,rs);if(!pl)continue;
+        let sel=pl.score;if(pl.action==='atk'&&U[u.t].r[0]>1&&!pl.kill)sel+=W.rangedFirstBonus;if(pl.action==='merge')sel-=2;
+        if(sel>bestSel){bestSel=sel;bestPlan=pl;pick=u}
+      }
+      if(!pick||!bestPlan)break;executePlan(pick,bestPlan);ver++;
     }
   }else for(const u of my()){actUnit(u);if(S.over)return}
   while(!S.over){
@@ -330,14 +436,15 @@ function aiT(P,L){
     for(let y=0;y<S.H;y++)for(let x=0;x<S.W;x++){
       if(S.over)return;if(S.f[P]<MIN_COST)break;
       if(S.g[y][x]==='p'&&S.o[y][x]===P&&!at(x,y)){
-        const t=pickBuildType();if(!t)continue;
-        S.f[P]-=U[t].c;S.nb++;const nu=spawnUnit(t,P,x,y,10,false);actUnit(nu);
+        const t=pickBuildType(x,y);if(!t)continue;
+        S.f[P]-=U[t].c;S.nb++;builtNow.push(t);const nu=spawnUnit(t,P,x,y,10,false);ver++;actUnit(nu);
         if(S.over)return;if(!S.u.includes(nu)||nu.x!==x||nu.y!==y)leftGate=true;
       }
     }
     if(!leftGate)break;
   }
 }
+
 function cpuT(){if(S.over||!isCpuTurn())return;try{aiT(S.tn,S.lv)}catch(e){console.error(e);S.inf='AIエラー: '+e.message}if(S.over){ui();draw();return}endTurn()}
 
 const TM=['.....','hp.qH','.....'],PL=['.......','.......','.......'];
